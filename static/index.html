@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQL Explain Clinic | PostgreSQL Execution Plan Auditor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">SQL Explain Clinic</span>
+    </div>
+    <div class="topbar-right">
+      <span id="storageStatus" class="topbar-meta">Storage: checking</span>
+      <button id="motionToggle" class="ghost-btn" type="button" aria-pressed="false">Motion: On</button>
+    </div>
+  </header>
+
+  <section class="masthead">
+    <div class="masthead-copy">
+      <h1>Pinpoint slow PostgreSQL operators and generate safe index fixes.</h1>
+      <p class="masthead-desc">
+        Paste any <code>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</code> output to trace sequential scans, disk sort spills, nested loop amplification, and stale row statistics with copy-ready <code>CREATE INDEX CONCURRENTLY</code> statements.
+      </p>
+    </div>
+    <div class="verdict-panel">
+      <div class="verdict-row">
+        <div>
+          <div class="verdict-label">Plan verdict</div>
+          <div id="verdictStamp" class="verdict-stamp verdict-neutral">Ready</div>
+        </div>
+        <div class="score-box">
+          <div class="verdict-label">Health score</div>
+          <div id="healthScore" class="score-value">100</div>
+        </div>
+      </div>
+      <div id="verdictMeta" class="verdict-meta">Select a preset plan or paste EXPLAIN JSON to diagnose</div>
+      <div class="metric-strip">
+        <div class="metric-cell">
+          <span class="metric-label">Execution</span>
+          <span id="kpiExec" class="metric-val">0 ms</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Buffer hit</span>
+          <span id="kpiHit" class="metric-val">100%</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Critical</span>
+          <span id="kpiCrit" class="metric-val val-crit">0</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Warnings</span>
+          <span id="kpiWarn" class="metric-val val-warn">0</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="workspace">
+    <aside class="rail">
+      <div class="rail-block">
+        <div class="rail-head">
+          <h2>Sample plans</h2>
+          <span id="presetCount" class="rail-meta">4 presets</span>
+        </div>
+        <div id="presetList" class="preset-list"></div>
+      </div>
+
+      <div class="rail-block">
+        <label class="field-label" for="queryLabel">Query label</label>
+        <input id="queryLabel" class="text-input" type="text" value="E-Invoice Ledger Seq Scan" placeholder="e.g. orders_list_v2" />
+        <button id="diagnoseBtn" class="primary-btn" type="button">
+          <span>Diagnose plan</span>
+          <kbd>⌘↵</kbd>
+        </button>
+        <p class="rail-note">
+          Run <code>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</code> in psql, DBeaver, or pgAdmin and paste the output into the Plan JSON tab.
+        </p>
+      </div>
+    </aside>
+
+    <section class="stage">
+      <nav class="tab-bar" role="tablist" aria-label="Clinic views">
+        <button class="tab-btn active" data-tab="findings" role="tab" aria-selected="true">Bottlenecks <span id="countFindings" class="tab-count">0</span></button>
+        <button class="tab-btn" data-tab="tree" role="tab" aria-selected="false">Operator tree <span id="countNodes" class="tab-count">0</span></button>
+        <button class="tab-btn" data-tab="editor" role="tab" aria-selected="false">Plan JSON</button>
+        <button class="tab-btn" data-tab="fixes" role="tab" aria-selected="false">Fix SQL</button>
+        <button class="tab-btn" data-tab="history" role="tab" aria-selected="false">Clinic log <span id="countHistory" class="tab-count">0</span></button>
+      </nav>
+
+      <div id="panel-findings" class="tab-panel active" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Detected bottlenecks</h2>
+            <p class="panel-desc">Ordered by severity so full-table scans and disk spills surface first.</p>
+          </div>
+          <div id="severityFilter" class="segmented" role="group" aria-label="Filter findings">
+            <button type="button" class="seg-btn active" data-sev="all">All</button>
+            <button type="button" class="seg-btn" data-sev="critical">Critical</button>
+            <button type="button" class="seg-btn" data-sev="warning">Warning</button>
+          </div>
+        </div>
+        <div id="findingsList" class="findings-list"></div>
+      </div>
+
+      <div id="panel-tree" class="tab-panel" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Execution operator tree</h2>
+            <p class="panel-desc">Exclusive time isolates each operator from its child nodes so the true hotspot stands out.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Operator</th>
+                <th>Relation</th>
+                <th>Exclusive time</th>
+                <th>Share</th>
+                <th>Plan vs actual rows</th>
+                <th>Loops</th>
+                <th>Diagnostics</th>
+              </tr>
+            </thead>
+            <tbody id="treeBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="panel-editor" class="tab-panel" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>EXPLAIN JSON input</h2>
+            <p class="panel-desc">Edit or paste a PostgreSQL JSON execution plan and press <code>⌘↵</code> to re-diagnose.</p>
+          </div>
+          <button id="editorRunBtn" class="secondary-btn" type="button">Run diagnosis</button>
+        </div>
+        <div class="editor-split">
+          <div class="editor-pane">
+            <div class="editor-head">Reference SQL query</div>
+            <textarea id="inputSql" class="code-area code-sm" spellcheck="false"></textarea>
+          </div>
+          <div class="editor-pane">
+            <div class="editor-head">EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)</div>
+            <textarea id="inputPlan" class="code-area" spellcheck="false"></textarea>
+          </div>
+        </div>
+        <div id="editorError" class="error-banner" hidden></div>
+      </div>
+
+      <div id="panel-fixes" class="tab-panel" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Generated remediation SQL</h2>
+            <p class="panel-desc">Non-blocking <code>CONCURRENTLY</code> index statements, statistics refreshes, and session memory hints.</p>
+          </div>
+          <button id="copySqlBtn" class="secondary-btn" type="button">Copy SQL</button>
+        </div>
+        <pre id="remediationSql" class="code-pre"></pre>
+      </div>
+
+      <div id="panel-history" class="tab-panel" role="tabpanel">
+        <div class="panel-head">
+          <div>
+            <h2>Clinic diagnosis log</h2>
+            <p class="panel-desc">Recent query audits persisted in PostgreSQL schema <code>sql_explain_clinic.plan_diagnoses</code>.</p>
+          </div>
+          <button id="refreshHistoryBtn" class="secondary-btn" type="button">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp (UTC)</th>
+                <th>Query label</th>
+                <th>Verdict</th>
+                <th>Score</th>
+                <th>Execution</th>
+                <th>Buffer hit</th>
+                <th>Issues</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
